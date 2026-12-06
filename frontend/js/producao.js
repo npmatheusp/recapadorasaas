@@ -1,7 +1,9 @@
 let bandasCache = [];
+let buscaBandasConfigurada = false;
 
 document.addEventListener('DOMContentLoaded', () => {
     validarSessao();
+    configurarBuscaBandas();
     carregarBandas();
     carregarHistorico();
 
@@ -51,8 +53,7 @@ async function carregarBandas() {
             return;
         }
 
-        bandasCache = bandas;
-        configurarBuscaBandas();
+        bandasCache = Array.isArray(bandas) ? bandas : [];
     } catch (error) {
         console.error(error);
         alert('Erro ao carregar bandas');
@@ -66,10 +67,13 @@ function configurarBuscaBandas() {
     const campoBusca = document.getElementById('bandaBusca');
     const resultado = document.getElementById('resultadoBandas');
 
-    if (!campoBusca || !resultado) return;
+    if (!campoBusca || !resultado || buscaBandasConfigurada) return;
+
+    buscaBandasConfigurada = true;
 
     campoBusca.addEventListener('input', () => {
         const termo = campoBusca.value.toLowerCase().trim();
+
         document.getElementById('banda').value = '';
 
         if (!termo) {
@@ -79,8 +83,8 @@ function configurarBuscaBandas() {
         }
 
         const filtradas = bandasCache.filter(banda =>
-            (banda.codigo || '').toLowerCase().includes(termo) ||
-            (banda.descricao || '').toLowerCase().includes(termo)
+            String(banda.codigo || '').toLowerCase().includes(termo) ||
+            String(banda.descricao || '').toLowerCase().includes(termo)
         );
 
         renderizarResultadosBandas(filtradas);
@@ -117,7 +121,7 @@ function renderizarResultadosBandas(bandas) {
 }
 
 function selecionarBanda(id) {
-    const banda = bandasCache.find(b => b.id === id);
+    const banda = bandasCache.find(b => Number(b.id) === Number(id));
     if (!banda) return;
 
     document.getElementById('bandaBusca').value = `${banda.codigo} - ${banda.descricao || ''}`;
@@ -209,8 +213,7 @@ async function registrarProducao(e) {
             return;
         }
 
-        const body = { banda_id: bandaId, quantity: quantidade, observacao }; // Nota: Ajustado chave para coincidir com o padrão se necessário, mantido o original enviado
-
+        
         const response = await fetch(`${API}/producao`, {
             method: 'POST',
             headers: {
