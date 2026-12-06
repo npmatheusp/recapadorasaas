@@ -131,11 +131,29 @@ exports.historico = async (req, res) => {
     try {
         const limite = 50;
 
-        const offsetRecebido = parseInt(req.query.offset, 10) || 0;
-        const offset = Math.max(0, offsetRecebido);
+        // Recebe e valida o offset
+        const offsetParametro = req.query.offset;
+
+        let offset = 0;
+
+        if (
+            offsetParametro !== undefined &&
+            offsetParametro !== ''
+        ) {
+            offset = Number(offsetParametro);
+
+            if (!Number.isSafeInteger(offset) || offset < 0) {
+                return res.status(400).json({
+                    mensagem: 'Parâmetro de paginação inválido'
+                });
+            }
+        }
 
         // Busca 51 registros para identificar se existem
         // mais registros além dos 50 exibidos.
+        //
+        // LIMIT e OFFSET recebem números inteiros validados,
+        // evitando problemas com parâmetros preparados no MySQL.
         const [rows] = await pool.execute(`
             SELECT
                 p.id,
@@ -148,8 +166,8 @@ exports.historico = async (req, res) => {
             INNER JOIN bandas b
                 ON b.id = p.banda_id
             ORDER BY p.id DESC
-            LIMIT ? OFFSET ?
-        `, [limite + 1, offset]);
+            LIMIT ${limite + 1} OFFSET ${offset}
+        `);
 
         // Verifica se existe uma próxima página
         const temMais = rows.length > limite;
