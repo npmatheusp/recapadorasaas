@@ -1,21 +1,37 @@
+
 let bandasCache = [];
 let buscaBandasConfigurada = false;
 
-document.addEventListener('DOMContentLoaded', () => {
+// Controle da paginação
+let historicoOffset = 0;
+let historicoTemMais = false;
+let carregandoHistorico = false;
+
+const LIMITE_HISTORICO = 50;
+
+// ======================================================
+// INICIALIZAÇÃO
+// ======================================================
+document.addEventListener('DOMContentLoaded', async () => {
     validarSessao();
+
     configurarBuscaBandas();
-    carregarBandas();
-    carregarHistorico();
 
     const form = document.getElementById('formProducao');
+
     if (form) {
         form.addEventListener('submit', registrarProducao);
     }
+
+    await Promise.all([
+        carregarBandas(),
+        carregarHistorico()
+    ]);
 });
 
-// =========================
+// ======================================================
 // SESSÃO
-// =========================
+// ======================================================
 function getToken() {
     return localStorage.getItem('token');
 }
@@ -24,57 +40,94 @@ function getUsuario() {
     try {
         const data = localStorage.getItem('usuario');
         return data ? JSON.parse(data) : null;
-    } catch (e) {
+    } catch (error) {
         return null;
     }
 }
 
 function validarSessao() {
     const token = getToken();
+
     if (!token) {
         alert('Sessão expirada. Faça login novamente.');
         window.location.href = 'login.html';
     }
 }
 
-// =========================
+// ======================================================
+// REQUISIÇÃO PADRÃO
+// ======================================================
+async function requisicao(url, opcoes = {}) {
+    const token = getToken();
+
+    const response = await fetch(url, {
+        ...opcoes,
+        headers: {
+            ...(opcoes.headers || {}),
+            Authorization: `Bearer ${token}`
+        }
+    });
+
+    let dados;
+
+    try {
+        dados = await response.json();
+    } catch (error) {
+        throw new Error('Resposta inválida do servidor.');
+    }
+
+    if (!response.ok) {
+        throw new Error(
+            dados.mensagem ||
+            dados.message ||
+            'Erro ao comunicar com o servidor.'
+        );
+    }
+
+    return dados;
+}
+
+// ======================================================
 // CARREGAR BANDAS
-// =========================
+// ======================================================
 async function carregarBandas() {
     try {
-        const token = getToken();
-        const response = await fetch(`${API}/producao/bandas`, {
-            headers: { Authorization: `Bearer ${token}` }
-        });
-        const bandas = await response.json();
-
-        if (!response.ok) {
-            alert(bandas.mensagem || 'Erro ao carregar bandas');
-            return;
-        }
+        const bandas = await requisicao(`${API}/producao/bandas`);
 
         bandasCache = Array.isArray(bandas) ? bandas : [];
+
+        return bandasCache;
+
     } catch (error) {
-        console.error(error);
-        alert('Erro ao carregar bandas');
+        console.error('Erro ao carregar bandas:', error);
+
+        alert(error.message || 'Erro ao carregar bandas.');
+
+        return [];
     }
 }
 
-// =========================
+// ======================================================
 // BUSCA DE BANDAS
-// =========================
+// ======================================================
 function configurarBuscaBandas() {
     const campoBusca = document.getElementById('bandaBusca');
     const resultado = document.getElementById('resultadoBandas');
 
-    if (!campoBusca || !resultado || buscaBandasConfigurada) return;
+    if (!campoBusca || !resultado || buscaBandasConfigurada) {
+        return;
+    }
 
     buscaBandasConfigurada = true;
 
     campoBusca.addEventListener('input', () => {
         const termo = campoBusca.value.toLowerCase().trim();
 
-        document.getElementById('banda').value = '';
+        const campoBanda = document.getElementById('banda');
+
+        if (campoBanda) {
+            campoBanda.value = '';
+        }
 
         if (!termo) {
             resultado.style.display = 'none';
@@ -90,199 +143,419 @@ function configurarBuscaBandas() {
         renderizarResultadosBandas(filtradas);
     });
 
-    document.addEventListener('click', (e) => {
-        if (!campoBusca.contains(e.target) && !resultado.contains(e.target)) {
+    document.addEventListener('click', (event) => {
+        if (
+            !campoBusca.contains(event.target) &&
+            !resultado.contains(event.target)
+        ) {
             resultado.style.display = 'none';
         }
     });
 }
 
+// ======================================================
+// RENDERIZAR RESULTADOS DA BUSCA
+// ======================================================
 function renderizarResultadosBandas(bandas) {
     const resultado = document.getElementById('resultadoBandas');
+
     if (!resultado) return;
 
+    resultado.innerHTML = '';
+
     if (!bandas.length) {
-        resultado.innerHTML = `<div class="item-banda text-muted">Nenhuma banda encontrada</div>`;
+        const item = document.createElement('div');
+
+        item.className = 'item-banda text-muted';
+        item.textContent = 'Nenhuma banda encontrada';
+
+        resultado.appendChild(item);
         resultado.style.display = 'block';
+
         return;
     }
 
-    resultado.innerHTML = '';
     bandas.forEach(banda => {
-        resultado.innerHTML += `
-            <div class="item-banda" onclick="selecionarBanda(${banda.id})">
-                <div class="banda-codigo">${banda.codigo}</div>
-                <div class="banda-descricao">${banda.descricao || ''}</div>
-                <div class="banda-estoque">Estoque: ${banda.estoque_total}</div>
-            </div>
-        `;
+        const item = document.createElement('div');
+        item.className = 'item-banda';
+
+        const codigo = document.createElement('div');
+        codigo.className = 'banda-codigo';
+        codigo.textContent = banda.codigo || '';
+
+        const descricao = document.createElement('div');
+        descricao.className = 'banda-descricao';
+        descricao.textContent = banda.descricao || '';
+
+        const estoque = document.createElement('div');
+        estoque.className = 'banda-estoque';
+        estoque.textContent = `Estoque: ${banda.estoque_total}`;
+
+        item.appendChild(codigo);
+        item.appendChild(descricao);
+        item.appendChild(estoque);
+
+        item.addEventListener('click', () => {
+            selecionarBanda(banda.id);
+        });
+
+        resultado.appendChild(item);
     });
+
     resultado.style.display = 'block';
 }
 
+// ======================================================
+// SELECIONAR BANDA
+// ======================================================
 function selecionarBanda(id) {
-    const banda = bandasCache.find(b => Number(b.id) === Number(id));
+    const banda = bandasCache.find(
+        item => Number(item.id) === Number(id)
+    );
+
     if (!banda) return;
 
-    document.getElementById('bandaBusca').value = `${banda.codigo} - ${banda.descricao || ''}`;
+    document.getElementById('bandaBusca').value =
+        `${banda.codigo} - ${banda.descricao || ''}`;
+
     document.getElementById('banda').value = banda.id;
 
     const resultado = document.getElementById('resultadoBandas');
+
     if (resultado) {
         resultado.style.display = 'none';
         resultado.innerHTML = '';
     }
 }
 
-// =========================
-// CARREGAR HISTÓRICO
-// =========================
+// ======================================================
+// CARREGAR HISTÓRICO INICIAL
+// ======================================================
 async function carregarHistorico() {
+    if (carregandoHistorico) return;
+
+    carregandoHistorico = true;
+
+    const tabela = document.getElementById('tabelaHistorico');
+    const botao = document.getElementById('btnCarregarMais');
+
+    historicoOffset = 0;
+    historicoTemMais = false;
+
+    if (botao) {
+        botao.hidden = true;
+        botao.disabled = true;
+        botao.textContent = 'Carregar mais';
+    }
+
+    if (tabela) {
+        tabela.innerHTML = `
+            <tr>
+                <td colspan="6" class="text-center text-muted py-4">
+                    Carregando histórico...
+                </td>
+            </tr>
+        `;
+    }
+
     try {
-        const token = getToken();
-        const response = await fetch(`${API}/producao/historico`, {
-            headers: { Authorization: `Bearer ${token}` }
-        });
-        const historico = await response.json();
+        const dados = await requisicao(
+            `${API}/producao/historico?offset=0`
+        );
 
-        if (!response.ok) {
-            alert(historico.mensagem || 'Erro ao carregar histórico');
-            return;
-        }
+        const registros = Array.isArray(dados.registros)
+            ? dados.registros
+            : [];
 
-        const tabela = document.getElementById('tabelaHistorico');
-        if (!tabela) return;
+        historicoOffset = registros.length;
+        historicoTemMais = dados.temMais === true;
 
-        tabela.innerHTML = '';
-
-        if (!historico.length) {
+        if (!registros.length) {
             tabela.innerHTML = `
                 <tr>
-                    <td colspan="6" class="text-center text-muted">Nenhum registro encontrado</td>
-                </tr>
-            `;
-            return;
-        }
-
-        historico.forEach(item => {
-            tabela.innerHTML += `
-                <tr>
-                    <td>${new Date(item.criado_em).toLocaleString('pt-BR')}</td>
-                    <td>${item.codigo}</td>
-                    <td>${item.descricao || ''}</td>
-                    <td>${item.quantidade}</td>
-                    <td>${item.observacao || ''}</td>
-                    <td class="text-center">
-                        <button class="btn btn-sm btn-danger" onclick="cancelarProducao(${item.id})">
-                            Cancelar
-                        </button>
+                    <td colspan="6" class="text-center text-muted py-4">
+                        Nenhum registro encontrado
                     </td>
                 </tr>
             `;
-        });
+
+            return;
+        }
+
+        renderizarHistorico(registros, false);
+
     } catch (error) {
-        console.error(error);
-        alert('Erro ao carregar histórico');
+        console.error('Erro ao carregar histórico:', error);
+
+        if (tabela) {
+            tabela.innerHTML = `
+                <tr>
+                    <td colspan="6" class="text-center text-danger py-4">
+                        Erro ao carregar histórico
+                    </td>
+                </tr>
+            `;
+        }
+
+        alert(error.message || 'Erro ao carregar histórico.');
+
+    } finally {
+        carregandoHistorico = false;
+        atualizarBotaoHistorico();
     }
 }
 
-// =========================
-// REGISTRAR PRODUÇÃO
-// =========================
-async function registrarProducao(e) {
-    e.preventDefault();
+// ======================================================
+// CARREGAR MAIS REGISTROS
+// ======================================================
+async function carregarMaisHistorico() {
+    if (carregandoHistorico || !historicoTemMais) {
+        return;
+    }
+
+    carregandoHistorico = true;
+
+    const botao = document.getElementById('btnCarregarMais');
+
+    if (botao) {
+        botao.disabled = true;
+        botao.textContent = 'Carregando...';
+    }
+
     try {
-        const token = getToken();
-        if (!token) {
-            alert('Sessão expirada. Faça login novamente.');
-            window.location.href = 'login.html';
-            return;
+        const dados = await requisicao(
+            `${API}/producao/historico?offset=${historicoOffset}`
+        );
+
+        const registros = Array.isArray(dados.registros)
+            ? dados.registros
+            : [];
+
+        if (registros.length > 0) {
+            renderizarHistorico(registros, true);
+
+            historicoOffset += registros.length;
         }
 
-        const bandaId = document.getElementById('banda').value;
-        const quantidade = Number(document.getElementById('quantidade').value);
-        const observacao = document.getElementById('observacao').value.trim();
+        historicoTemMais = dados.temMais === true;
 
-        if (!bandaId) {
-            alert('Selecione uma banda na busca.');
-            return;
+        if (!registros.length) {
+            historicoTemMais = false;
         }
 
-        if (!quantidade || quantidade <= 0) {
-            alert('Quantidade inválida.');
-            return;
-        }
+    } catch (error) {
+        console.error('Erro ao carregar mais registros:', error);
 
-        
-        const response = await fetch(`${API}/producao`, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                Authorization: `Bearer ${token}`
-            },
-            body: JSON.stringify({ banda_id: bandaId, quantidade, observacao })
+        alert(error.message || 'Erro ao carregar mais registros.');
+
+    } finally {
+        carregandoHistorico = false;
+        atualizarBotaoHistorico();
+    }
+}
+
+// ======================================================
+// RENDERIZAR HISTÓRICO
+// ======================================================
+function renderizarHistorico(registros, adicionar = false) {
+    const tabela = document.getElementById('tabelaHistorico');
+
+    if (!tabela) return;
+
+    if (!adicionar) {
+        tabela.innerHTML = '';
+    }
+
+    registros.forEach(item => {
+        const linha = document.createElement('tr');
+
+        const data = document.createElement('td');
+
+        const dataCriacao = new Date(item.criado_em);
+
+        data.textContent = isNaN(dataCriacao.getTime())
+            ? '-'
+            : dataCriacao.toLocaleString('pt-BR');
+
+        const codigo = document.createElement('td');
+        codigo.textContent = item.codigo || '';
+
+        const descricao = document.createElement('td');
+        descricao.textContent = item.descricao || '';
+
+        const quantidade = document.createElement('td');
+        quantidade.textContent = item.quantidade;
+
+        const observacao = document.createElement('td');
+        observacao.textContent = item.observacao || '';
+
+        const acoes = document.createElement('td');
+        acoes.className = 'text-center';
+
+        const botaoCancelar = document.createElement('button');
+
+        botaoCancelar.type = 'button';
+        botaoCancelar.className = 'btn btn-sm btn-danger';
+        botaoCancelar.textContent = 'Cancelar';
+
+        botaoCancelar.addEventListener('click', () => {
+            cancelarProducao(item.id);
         });
 
-        const resultado = await response.json();
+        acoes.appendChild(botaoCancelar);
 
-        if (!response.ok) {
-            alert(resultado.mensagem || 'Erro ao registrar produção');
-            return;
+        linha.appendChild(data);
+        linha.appendChild(codigo);
+        linha.appendChild(descricao);
+        linha.appendChild(quantidade);
+        linha.appendChild(observacao);
+        linha.appendChild(acoes);
+
+        tabela.appendChild(linha);
+    });
+}
+
+// ======================================================
+// ATUALIZAR BOTÃO CARREGAR MAIS
+// ======================================================
+function atualizarBotaoHistorico() {
+    const botao = document.getElementById('btnCarregarMais');
+
+    if (!botao) return;
+
+    botao.hidden = !historicoTemMais;
+    botao.disabled = carregandoHistorico;
+    botao.textContent = carregandoHistorico
+        ? 'Carregando...'
+        : 'Carregar mais';
+}
+
+// ======================================================
+// REGISTRAR PRODUÇÃO
+// ======================================================
+async function registrarProducao(event) {
+    event.preventDefault();
+
+    const token = getToken();
+
+    if (!token) {
+        alert('Sessão expirada. Faça login novamente.');
+        window.location.href = 'login.html';
+        return;
+    }
+
+    const bandaId = document.getElementById('banda').value;
+
+    const quantidade = Number(
+        document.getElementById('quantidade').value
+    );
+
+    const observacao = document.getElementById('observacao').value.trim();
+
+    if (!bandaId) {
+        alert('Selecione uma banda na busca.');
+        return;
+    }
+
+    if (!Number.isInteger(quantidade) || quantidade <= 0) {
+        alert('Informe uma quantidade válida.');
+        return;
+    }
+
+    const botaoEnviar = document.querySelector(
+        '#formProducao button[type="submit"]'
+    );
+
+    try {
+        if (botaoEnviar) {
+            botaoEnviar.disabled = true;
+            botaoEnviar.textContent = 'Registrando...';
         }
 
-        alert(resultado.mensagem || 'Produção registrada com sucesso');
+        const resultado = await requisicao(`${API}/producao`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+                banda_id: bandaId,
+                quantidade,
+                observacao
+            })
+        });
+
+        alert(
+            resultado.mensagem ||
+            resultado.message ||
+            'Produção registrada com sucesso!'
+        );
+
         document.getElementById('formProducao').reset();
         document.getElementById('banda').value = '';
 
         const resultadoBandas = document.getElementById('resultadoBandas');
+
         if (resultadoBandas) {
             resultadoBandas.innerHTML = '';
             resultadoBandas.style.display = 'none';
         }
 
-        await carregarBandas();
-        await carregarHistorico();
+        await Promise.all([
+            carregarBandas(),
+            carregarHistorico()
+        ]);
+
     } catch (error) {
-        console.error(error);
-        alert('Erro ao registrar produção');
+        console.error('Erro ao registrar produção:', error);
+
+        alert(error.message || 'Erro ao registrar produção.');
+
+    } finally {
+        if (botaoEnviar) {
+            botaoEnviar.disabled = false;
+            botaoEnviar.textContent = 'Registrar Produção';
+        }
     }
 }
 
-// =========================
+// ======================================================
 // CANCELAR PRODUÇÃO
-// =========================
+// ======================================================
 async function cancelarProducao(id) {
-    if (!confirm('Tem certeza que deseja cancelar esta produção? A quantidade retornará ao estoque.')) {
-        return;
-    }
+    const confirmar = confirm(
+        'Tem certeza que deseja cancelar esta produção? A quantidade retornará ao estoque.'
+    );
+
+    if (!confirmar) return;
 
     try {
-        const token = getToken();
-        const response = await fetch(`${API}/producao/${id}`, {
-            method: 'DELETE',
-            headers: { Authorization: `Bearer ${token}` }
-        });
+        const resultado = await requisicao(
+            `${API}/producao/${id}`,
+            {
+                method: 'DELETE'
+            }
+        );
 
-        const resultado = await response.json();
+        alert(
+            resultado.mensagem ||
+            'Produção cancelada e estoque estornado com sucesso!'
+        );
 
-        if (!response.ok) {
-            alert(resultado.mensagem || 'Erro ao cancelar produção');
-            return;
-        }
+        await Promise.all([
+            carregarBandas(),
+            carregarHistorico()
+        ]);
 
-        alert(resultado.mensagem);
-        
-        await carregarBandas();
-        await carregarHistorico();
     } catch (error) {
-        console.error(error);
-        alert('Erro ao processar o cancelamento.');
+        console.error('Erro ao cancelar produção:', error);
+
+        alert(error.message || 'Erro ao processar o cancelamento.');
     }
 }
 
-// =========================
-// NAVEGAÇÃO E LOGOUT DIRETO
-// =========================
+// ======================================================
+// NAVEGAÇÃO E LOGOUT
+// ======================================================
 function voltarDashboard() {
     window.location.href = 'dashboard.html';
 }
@@ -291,10 +564,11 @@ function sairSistema() {
     logout();
 }
 
-window.logout = function () {
+function logout() {
     localStorage.removeItem('token');
     localStorage.removeItem('usuario');
     localStorage.removeItem('perfil');
     localStorage.removeItem('nome');
+
     window.location.href = 'login.html';
-};
+}
