@@ -15,6 +15,9 @@ const LIMITE_HISTORICO = 50;
 document.addEventListener('DOMContentLoaded', async () => {
     validarSessao();
 
+    // Inicia automaticamente o lembrete de produção
+    configurarLembreteSonoro();
+
     configurarBuscaBandas();
 
     const form = document.getElementById('formProducao');
@@ -571,4 +574,297 @@ function logout() {
     localStorage.removeItem('nome');
 
     window.location.href = 'login.html';
+}
+
+// ======================================================
+// LEMBRETE SONORO AUTOMÁTICO DE PRODUÇÃO
+// ======================================================
+
+// Intervalo entre os lembretes: 30 minutos
+const INTERVALO_ALERTA = 30 * 60 * 1000;
+
+// Controle do áudio e do lembrete
+let contextoAudio = null;
+let audioLiberado = false;
+let alertaAtivo = false;
+
+let temporizadorAlerta = null;
+let repeticaoSonora = null;
+
+let proximoAlerta = 0;
+
+// Osciladores ativos, para interromper o som imediatamente
+let sonsAtivos = new Set();
+
+// ======================================================
+// CONFIGURAR LEMBRETE
+// ======================================================
+function configurarLembreteSonoro() {
+    if (proximoAlerta) return;
+
+    // Primeiro alerta após 30 minutos da abertura da tela
+    proximoAlerta = Date.now() + INTERVALO_ALERTA;
+
+    const botaoOK = document.getElementById('btnConfirmarAlerta');
+
+    if (botaoOK) {
+        botaoOK.addEventListener('click', confirmarAlerta);
+    }
+
+    // O navegador exige uma interação do usuário para liberar o áudio.
+    // Os eventos continuam ativos até o áudio ser liberado com sucesso.
+    document.addEventListener('pointerdown', liberarAudio, true);
+    document.addEventListener('keydown', liberarAudio, true);
+
+    // Verifica se o horário do alerta passou enquanto a aba estava oculta.
+    document.addEventListener(
+        'visibilitychange',
+        verificarAlertaAoRetornar
+    );
+
+    // Impede fechar o alerta usando ESC.
+    document.addEventListener('keydown', impedirFechamentoAlerta);
+
+    agendarAlerta();
+}
+
+// ======================================================
+// LIBERAR ÁUDIO NO PRIMEIRO GESTO DO USUÁRIO
+// ======================================================
+async function liberarAudio() {
+    if (audioLiberado) return;
+
+    try {
+        const AudioContextAPI =
+            window.AudioContext || window.webkitAudioContext;
+
+        if (!AudioContextAPI) {
+            console.error('Áudio não suportado pelo navegador.');
+            return;
+        }
+
+        if (!contextoAudio) {
+            contextoAudio = new AudioContextAPI();
+        }
+
+        if (contextoAudio.state === 'suspended') {
+            await contextoAudio.resume();
+        }
+
+        if (contextoAudio.state === 'running') {
+            audioLiberado = true;
+
+            // Remove os eventos somente depois da liberação bem-sucedida.
+            document.removeEventListener('pointerdown', liberarAudio, true);
+            document.removeEventListener('keydown', liberarAudio, true);
+
+            console.log('Áudio da produção liberado.');
+
+            // Se o alerta já estiver aberto, começa o som.
+            if (alertaAtivo) {
+                iniciarRepeticaoSonora();
+            }
+        }
+
+    } catch (error) {
+        console.error('Erro ao liberar áudio:', error);
+    }
+}
+
+// ======================================================
+// AGENDAR ALERTA
+// ======================================================
+function agendarAlerta() {
+    clearTimeout(temporizadorAlerta);
+
+    const tempoRestante = Math.max(
+        0,
+        proximoAlerta - Date.now()
+    );
+
+    temporizadorAlerta = setTimeout(() => {
+        abrirAlertaProducao();
+    }, tempoRestante);
+}
+
+// ======================================================
+// ABRIR ALERTA NA TELA
+// ======================================================
+function abrirAlertaProducao() {
+    if (alertaAtivo) return;
+
+    alertaAtivo = true;
+
+    const modal = document.getElementById('modalAlertaProducao');
+    const botaoOK = document.getElementById('btnConfirmarAlerta');
+
+    if (modal) {
+        modal.style.display = 'flex';
+        modal.setAttribute('aria-hidden', 'false');
+    }
+
+    // Coloca o foco no botão OK.
+    if (botaoOK) {
+        botaoOK.focus();
+    }
+
+    // Se o áudio já estiver liberado, começa a tocar.
+    if (audioLiberado) {
+        iniciarRepeticaoSonora();
+    }
+
+    console.log('Alerta de produção iniciado.');
+}
+
+// ======================================================
+// IMPEDIR FECHAMENTO DO ALERTA PELO TECLADO
+// ======================================================
+function impedirFechamentoAlerta(event) {
+    if (!alertaAtivo) return;
+
+    if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+    }
+}
+
+// ======================================================
+// INICIAR REPETIÇÃO SONORA
+// ======================================================
+function iniciarRepeticaoSonora() {
+    if (!audioLiberado || !alertaAtivo) return;
+
+    if (repeticaoSonora) return;
+
+    // Toca imediatamente
+    tocarSequenciaSonora();
+
+    // Continua repetindo até o operador clicar em OK
+    repeticaoSonora = setInterval(() => {
+        if (alertaAtivo) {
+            tocarSequenciaSonora();
+        }
+    }, 1800);
+}
+
+// ======================================================
+// TOCAR SEQUÊNCIA DE SONS
+// ======================================================
+function tocarSequenciaSonora() {
+    if (!contextoAudio || contextoAudio.state !== 'running') {
+        return;
+    }
+
+    if (!alertaAtivo) return;
+
+    try {
+        const frequencias = [1000, 1250, 1000];
+
+        frequencias.forEach((frequencia, indice) => {
+            const oscilador = contextoAudio.createOscillator();
+            const volume = contextoAudio.createGain();
+
+            const inicio =
+                contextoAudio.currentTime + (indice * 0.40);
+
+            oscilador.type = 'square';
+
+            oscilador.frequency.setValueAtTime(
+                frequencia,
+                inicio
+            );
+
+            volume.gain.setValueAtTime(0, inicio);
+
+            volume.gain.linearRampToValueAtTime(
+                0.8,
+                inicio + 0.04
+            );
+
+            volume.gain.setValueAtTime(
+                0.8,
+                inicio + 0.27
+            );
+
+            volume.gain.linearRampToValueAtTime(
+                0,
+                inicio + 0.35
+            );
+
+            oscilador.connect(volume);
+            volume.connect(contextoAudio.destination);
+
+            sonsAtivos.add(oscilador);
+
+            oscilador.onended = () => {
+                sonsAtivos.delete(oscilador);
+                oscilador.disconnect();
+                volume.disconnect();
+            };
+
+            oscilador.start(inicio);
+            oscilador.stop(inicio + 0.36);
+        });
+
+    } catch (error) {
+        console.error('Erro no alerta sonoro:', error);
+    }
+}
+
+// ======================================================
+// PARAR TODOS OS SONS IMEDIATAMENTE
+// ======================================================
+function pararTodosOsSons() {
+    sonsAtivos.forEach(oscilador => {
+        try {
+            oscilador.stop();
+        } catch (error) {
+            // O som pode já ter terminado.
+        }
+    });
+
+    sonsAtivos.clear();
+}
+
+// ======================================================
+// CONFIRMAR ALERTA PELO BOTÃO OK
+// ======================================================
+function confirmarAlerta() {
+    // Interrompe a repetição do som.
+    clearInterval(repeticaoSonora);
+    repeticaoSonora = null;
+
+    // Interrompe também qualquer som que ainda esteja tocando.
+    pararTodosOsSons();
+
+    alertaAtivo = false;
+
+    const modal = document.getElementById('modalAlertaProducao');
+
+    if (modal) {
+        modal.style.display = 'none';
+        modal.setAttribute('aria-hidden', 'true');
+    }
+
+    // Começa uma nova contagem de 30 minutos a partir do OK.
+    proximoAlerta = Date.now() + INTERVALO_ALERTA;
+
+    agendarAlerta();
+
+    console.log(
+        'Alerta confirmado. Próximo lembrete em 30 minutos.'
+    );
+}
+
+// ======================================================
+// VERIFICAR ALERTA AO VOLTAR PARA A TELA
+// ======================================================
+function verificarAlertaAoRetornar() {
+    if (document.hidden) return;
+
+    if (alertaAtivo) return;
+
+    if (Date.now() >= proximoAlerta) {
+        abrirAlertaProducao();
+    }
 }

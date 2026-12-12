@@ -92,6 +92,48 @@
             line-height: 1.5;
         }
 
+        /* ALERTA SONORO DE PRODUÇÃO */
+        #modalAlertaProducao {
+            display: none;
+            position: fixed;
+            inset: 0;
+            background: rgba(0, 0, 0, .85);
+            z-index: 99999;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+        }
+
+        #modalAlertaProducao .conteudo-alerta {
+            background: #fff;
+            width: 100%;
+            max-width: 450px;
+            border-radius: 18px;
+            padding: 30px 24px;
+            text-align: center;
+            box-shadow: 0 10px 40px rgba(0, 0, 0, .4);
+        }
+
+        #modalAlertaProducao .icone-alerta {
+            font-size: 55px;
+            margin-bottom: 15px;
+        }
+
+        #modalAlertaProducao h2 {
+            color: #dc3545;
+            font-weight: bold;
+        }
+
+        #modalAlertaProducao p {
+            font-size: 19px;
+            margin: 20px 0;
+        }
+
+        #btnConfirmarAlerta {
+            padding: 15px;
+            font-size: 20px;
+        }
+
         @media (max-width: 768px) {
             .container {
                 padding-left: 10px;
@@ -361,6 +403,41 @@
         </section>
 
     </main>
+
+    <!-- ALERTA AUTOMÁTICO DE PRODUÇÃO -->
+    <div
+        id="modalAlertaProducao"
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="tituloAlertaProducao"
+        aria-describedby="textoAlertaProducao">
+
+        <div class="conteudo-alerta">
+
+            <div class="icone-alerta" aria-hidden="true">
+                🔔
+            </div>
+
+            <h2 id="tituloAlertaProducao">
+                ATENÇÃO!
+            </h2>
+
+            <p id="textoAlertaProducao">
+                Não esqueça de lançar as bandas utilizadas na produção!
+            </p>
+
+            <button
+                type="button"
+                id="btnConfirmarAlerta"
+                class="btn btn-success btn-lg w-100 fw-bold">
+
+                OK
+
+            </button>
+
+        </div>
+
+    </div>
 
     <!-- SCRIPTS -->
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
