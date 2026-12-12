@@ -660,7 +660,7 @@ async function solicitarWakeLock() {
 // ======================================================
 
 // Intervalo entre os lembretes: 1 minuto (teste)
-const INTERVALO_ALERTA = 1 * 60 * 1000;
+const INTERVALO_ALERTA = 30 * 60 * 1000;
 
 // Controle do áudio e do lembrete
 let contextoAudio = null;
