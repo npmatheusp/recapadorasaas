@@ -581,7 +581,7 @@ function logout() {
 // ======================================================
 
 // Intervalo entre os lembretes: 30 minutos
-const INTERVALO_ALERTA = 30 * 60 * 1000;
+const INTERVALO_ALERTA = 1 * 60 * 1000;
 
 // Controle do áudio e do lembrete
 let contextoAudio = null;
