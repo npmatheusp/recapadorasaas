@@ -15,8 +15,11 @@ const LIMITE_HISTORICO = 50;
 document.addEventListener('DOMContentLoaded', async () => {
     validarSessao();
 
-    // Inicia automaticamente o lembrete de produção
+    // Inicia o lembrete sonoro
     configurarLembreteSonoro();
+
+    // Solicita que a tela permaneça ligada
+    configurarProtecaoTela();
 
     configurarBuscaBandas();
 
@@ -577,11 +580,96 @@ function logout() {
 }
 
 // ======================================================
+// PROTEÇÃO DE TELA - WAKE LOCK
+// ======================================================
+
+let wakeLockAtivo = null;
+let solicitandoWakeLock = false;
+
+// Configura a proteção para manter a tela ligada
+function configurarProtecaoTela() {
+
+    // Solicita a proteção assim que a tela de produção abre
+    solicitarWakeLock();
+
+    // Tenta ativar novamente quando o operador retorna à página
+    document.addEventListener('visibilitychange', () => {
+
+        if (!document.hidden) {
+            solicitarWakeLock();
+        }
+
+    });
+
+    // Tenta novamente quando a janela volta a ficar ativa
+    window.addEventListener('focus', () => {
+        solicitarWakeLock();
+    });
+}
+
+// ======================================================
+// SOLICITAR WAKE LOCK
+// ======================================================
+async function solicitarWakeLock() {
+
+    // Não solicita se a página estiver em segundo plano
+    if (document.hidden) return;
+
+    // Evita solicitações duplicadas
+    if (wakeLockAtivo || solicitandoWakeLock) return;
+
+    // Verifica se o navegador oferece suporte
+    if (!('wakeLock' in navigator)) {
+        console.warn(
+            'Wake Lock não é suportado neste navegador.'
+        );
+        return;
+    }
+
+    solicitandoWakeLock = true;
+
+    try {
+
+        wakeLockAtivo = await navigator.wakeLock.request('screen');
+
+        console.log(
+            'Proteção de tela ativada. A tela será mantida ligada.'
+        );
+
+        // Quando o navegador liberar o Wake Lock,
+        // permite uma nova solicitação na próxima oportunidade.
+        wakeLockAtivo.addEventListener('release', () => {
+
+            wakeLockAtivo = null;
+
+            console.log(
+                'Proteção de tela liberada pelo navegador.'
+            );
+
+        });
+
+    } catch (error) {
+
+        wakeLockAtivo = null;
+
+        console.warn(
+            'Não foi possível ativar a proteção de tela:',
+            error
+        );
+
+    } finally {
+
+        solicitandoWakeLock = false;
+
+    }
+}
+
+// ======================================================
 // LEMBRETE SONORO AUTOMÁTICO DE PRODUÇÃO
 // ======================================================
 
 // Intervalo entre os lembretes: 30 minutos
-const INTERVALO_ALERTA = 1 * 60 * 1000;
+const INTERVALO_ALERTA = 30 * 60 * 1000;
 
 // Controle do áudio e do lembrete
 let contextoAudio = null;
@@ -593,13 +681,14 @@ let repeticaoSonora = null;
 
 let proximoAlerta = 0;
 
-// Osciladores ativos, para interromper o som imediatamente
+// Osciladores ativos, para interromper o som
 let sonsAtivos = new Set();
 
 // ======================================================
 // CONFIGURAR LEMBRETE
 // ======================================================
 function configurarLembreteSonoro() {
+
     if (proximoAlerta) return;
 
     // Primeiro alerta após 30 minutos da abertura da tela
@@ -612,7 +701,6 @@ function configurarLembreteSonoro() {
     }
 
     // O navegador exige uma interação do usuário para liberar o áudio.
-    // Os eventos continuam ativos até o áudio ser liberado com sucesso.
     document.addEventListener('pointerdown', liberarAudio, true);
     document.addEventListener('keydown', liberarAudio, true);
 
@@ -623,7 +711,10 @@ function configurarLembreteSonoro() {
     );
 
     // Impede fechar o alerta usando ESC.
-    document.addEventListener('keydown', impedirFechamentoAlerta);
+    document.addEventListener(
+        'keydown',
+        impedirFechamentoAlerta
+    );
 
     agendarAlerta();
 }
@@ -632,9 +723,11 @@ function configurarLembreteSonoro() {
 // LIBERAR ÁUDIO NO PRIMEIRO GESTO DO USUÁRIO
 // ======================================================
 async function liberarAudio() {
+
     if (audioLiberado) return;
 
     try {
+
         const AudioContextAPI =
             window.AudioContext || window.webkitAudioContext;
 
@@ -652,15 +745,24 @@ async function liberarAudio() {
         }
 
         if (contextoAudio.state === 'running') {
+
             audioLiberado = true;
 
             // Remove os eventos somente depois da liberação bem-sucedida.
-            document.removeEventListener('pointerdown', liberarAudio, true);
-            document.removeEventListener('keydown', liberarAudio, true);
+            document.removeEventListener(
+                'pointerdown',
+                liberarAudio,
+                true
+            );
+
+            document.removeEventListener(
+                'keydown',
+                liberarAudio,
+                true
+            );
 
             console.log('Áudio da produção liberado.');
 
-            // Se o alerta já estiver aberto, começa o som.
             if (alertaAtivo) {
                 iniciarRepeticaoSonora();
             }
@@ -675,6 +777,7 @@ async function liberarAudio() {
 // AGENDAR ALERTA
 // ======================================================
 function agendarAlerta() {
+
     clearTimeout(temporizadorAlerta);
 
     const tempoRestante = Math.max(
@@ -691,6 +794,7 @@ function agendarAlerta() {
 // ABRIR ALERTA NA TELA
 // ======================================================
 function abrirAlertaProducao() {
+
     if (alertaAtivo) return;
 
     alertaAtivo = true;
@@ -703,12 +807,10 @@ function abrirAlertaProducao() {
         modal.setAttribute('aria-hidden', 'false');
     }
 
-    // Coloca o foco no botão OK.
     if (botaoOK) {
         botaoOK.focus();
     }
 
-    // Se o áudio já estiver liberado, começa a tocar.
     if (audioLiberado) {
         iniciarRepeticaoSonora();
     }
@@ -720,6 +822,7 @@ function abrirAlertaProducao() {
 // IMPEDIR FECHAMENTO DO ALERTA PELO TECLADO
 // ======================================================
 function impedirFechamentoAlerta(event) {
+
     if (!alertaAtivo) return;
 
     if (event.key === 'Escape') {
@@ -732,18 +835,19 @@ function impedirFechamentoAlerta(event) {
 // INICIAR REPETIÇÃO SONORA
 // ======================================================
 function iniciarRepeticaoSonora() {
+
     if (!audioLiberado || !alertaAtivo) return;
 
     if (repeticaoSonora) return;
 
-    // Toca imediatamente
     tocarSequenciaSonora();
 
-    // Continua repetindo até o operador clicar em OK
     repeticaoSonora = setInterval(() => {
+
         if (alertaAtivo) {
             tocarSequenciaSonora();
         }
+
     }, 1800);
 }
 
@@ -751,6 +855,7 @@ function iniciarRepeticaoSonora() {
 // TOCAR SEQUÊNCIA DE SONS
 // ======================================================
 function tocarSequenciaSonora() {
+
     if (!contextoAudio || contextoAudio.state !== 'running') {
         return;
     }
@@ -758,9 +863,11 @@ function tocarSequenciaSonora() {
     if (!alertaAtivo) return;
 
     try {
+
         const frequencias = [1000, 1250, 1000];
 
         frequencias.forEach((frequencia, indice) => {
+
             const oscilador = contextoAudio.createOscillator();
             const volume = contextoAudio.createGain();
 
@@ -797,13 +904,17 @@ function tocarSequenciaSonora() {
             sonsAtivos.add(oscilador);
 
             oscilador.onended = () => {
+
                 sonsAtivos.delete(oscilador);
+
                 oscilador.disconnect();
                 volume.disconnect();
+
             };
 
             oscilador.start(inicio);
             oscilador.stop(inicio + 0.36);
+
         });
 
     } catch (error) {
@@ -815,12 +926,15 @@ function tocarSequenciaSonora() {
 // PARAR TODOS OS SONS IMEDIATAMENTE
 // ======================================================
 function pararTodosOsSons() {
+
     sonsAtivos.forEach(oscilador => {
+
         try {
             oscilador.stop();
         } catch (error) {
             // O som pode já ter terminado.
         }
+
     });
 
     sonsAtivos.clear();
@@ -830,11 +944,10 @@ function pararTodosOsSons() {
 // CONFIRMAR ALERTA PELO BOTÃO OK
 // ======================================================
 function confirmarAlerta() {
-    // Interrompe a repetição do som.
+
     clearInterval(repeticaoSonora);
     repeticaoSonora = null;
 
-    // Interrompe também qualquer som que ainda esteja tocando.
     pararTodosOsSons();
 
     alertaAtivo = false;
@@ -846,7 +959,7 @@ function confirmarAlerta() {
         modal.setAttribute('aria-hidden', 'true');
     }
 
-    // Começa uma nova contagem de 30 minutos a partir do OK.
+    // Nova contagem de 30 minutos a partir do OK
     proximoAlerta = Date.now() + INTERVALO_ALERTA;
 
     agendarAlerta();
@@ -860,6 +973,7 @@ function confirmarAlerta() {
 // VERIFICAR ALERTA AO VOLTAR PARA A TELA
 // ======================================================
 function verificarAlertaAoRetornar() {
+
     if (document.hidden) return;
 
     if (alertaAtivo) return;
