@@ -1,4 +1,3 @@
-
 let bandasCache = [];
 let buscaBandasConfigurada = false;
 
@@ -581,47 +580,54 @@ function logout() {
 
 // ======================================================
 // PROTEÇÃO DE TELA - WAKE LOCK
+// Compatível com navegadores que oferecem a API.
+// No iPhone/Safari, o recurso pode não estar disponível.
 // ======================================================
 
 let wakeLockAtivo = null;
 let solicitandoWakeLock = false;
+let wakeLockAutorizado = false;
 
-// Configura a proteção para manter a tela ligada
 function configurarProtecaoTela() {
 
-    // Solicita a proteção assim que a tela de produção abre
-    solicitarWakeLock();
+    // A tentativa inicial acontece no primeiro gesto do operador,
+    // pois alguns navegadores exigem interação para liberar o recurso.
+    const ativarProtecao = () => {
+        wakeLockAutorizado = true;
+        solicitarWakeLock();
+    };
 
-    // Tenta ativar novamente quando o operador retorna à página
+    document.addEventListener('pointerdown', ativarProtecao, true);
+    document.addEventListener('touchend', ativarProtecao, {
+        capture: true,
+        passive: true
+    });
+    document.addEventListener('keydown', ativarProtecao, true);
+
+    // Quando a página voltar a ficar visível, tenta recuperar a proteção.
     document.addEventListener('visibilitychange', () => {
-
-        if (!document.hidden) {
+        if (!document.hidden && wakeLockAutorizado) {
             solicitarWakeLock();
         }
-
     });
 
-    // Tenta novamente quando a janela volta a ficar ativa
     window.addEventListener('focus', () => {
-        solicitarWakeLock();
+        if (wakeLockAutorizado) {
+            solicitarWakeLock();
+        }
     });
 }
 
-// ======================================================
-// SOLICITAR WAKE LOCK
-// ======================================================
 async function solicitarWakeLock() {
 
-    // Não solicita se a página estiver em segundo plano
     if (document.hidden) return;
-
-    // Evita solicitações duplicadas
+    if (!wakeLockAutorizado) return;
     if (wakeLockAtivo || solicitandoWakeLock) return;
 
-    // Verifica se o navegador oferece suporte
     if (!('wakeLock' in navigator)) {
         console.warn(
-            'Wake Lock não é suportado neste navegador.'
+            'Este navegador não oferece suporte ao Wake Lock. ' +
+            'No iPhone/Safari, a tela poderá bloquear normalmente.'
         );
         return;
     }
@@ -629,38 +635,23 @@ async function solicitarWakeLock() {
     solicitandoWakeLock = true;
 
     try {
-
         wakeLockAtivo = await navigator.wakeLock.request('screen');
 
-        console.log(
-            'Proteção de tela ativada. A tela será mantida ligada.'
-        );
+        console.log('Proteção de tela ativada.');
 
-        // Quando o navegador liberar o Wake Lock,
-        // permite uma nova solicitação na próxima oportunidade.
         wakeLockAtivo.addEventListener('release', () => {
-
             wakeLockAtivo = null;
-
-            console.log(
-                'Proteção de tela liberada pelo navegador.'
-            );
-
+            console.log('Proteção de tela liberada pelo navegador.');
         });
 
     } catch (error) {
-
         wakeLockAtivo = null;
-
         console.warn(
-            'Não foi possível ativar a proteção de tela:',
+            'Não foi possível manter a tela ativa:',
             error
         );
-
     } finally {
-
         solicitandoWakeLock = false;
-
     }
 }
 
@@ -668,7 +659,7 @@ async function solicitarWakeLock() {
 // LEMBRETE SONORO AUTOMÁTICO DE PRODUÇÃO
 // ======================================================
 
-// Intervalo entre os lembretes: 30 minutos
+// Intervalo entre os lembretes: 1 minuto (teste)
 const INTERVALO_ALERTA = 1 * 60 * 1000;
 
 // Controle do áudio e do lembrete
@@ -691,7 +682,7 @@ function configurarLembreteSonoro() {
 
     if (proximoAlerta) return;
 
-    // Primeiro alerta após 30 minutos da abertura da tela
+    // Primeiro alerta após 1 minuto da abertura da tela (teste)
     proximoAlerta = Date.now() + INTERVALO_ALERTA;
 
     const botaoOK = document.getElementById('btnConfirmarAlerta');
@@ -702,6 +693,10 @@ function configurarLembreteSonoro() {
 
     // O navegador exige uma interação do usuário para liberar o áudio.
     document.addEventListener('pointerdown', liberarAudio, true);
+    document.addEventListener('touchend', liberarAudio, {
+        capture: true,
+        passive: true
+    });
     document.addEventListener('keydown', liberarAudio, true);
 
     // Verifica se o horário do alerta passou enquanto a aba estava oculta.
@@ -721,52 +716,84 @@ function configurarLembreteSonoro() {
 
 // ======================================================
 // LIBERAR ÁUDIO NO PRIMEIRO GESTO DO USUÁRIO
+// Safari iOS e Chrome Android exigem interação do usuário.
 // ======================================================
-async function liberarAudio() {
+function liberarAudio() {
+
+    // Aproveita o mesmo gesto para solicitar a tela sempre ativa,
+    // quando o navegador oferecer suporte.
+    wakeLockAutorizado = true;
+    solicitarWakeLock();
 
     if (audioLiberado) return;
 
+    const AudioContextAPI =
+        window.AudioContext || window.webkitAudioContext;
+
+    if (!AudioContextAPI) {
+        console.error('Áudio não suportado por este navegador.');
+        return;
+    }
+
     try {
-
-        const AudioContextAPI =
-            window.AudioContext || window.webkitAudioContext;
-
-        if (!AudioContextAPI) {
-            console.error('Áudio não suportado pelo navegador.');
-            return;
-        }
-
         if (!contextoAudio) {
             contextoAudio = new AudioContextAPI();
         }
 
-        if (contextoAudio.state === 'suspended') {
-            await contextoAudio.resume();
+        // A chamada de resume é iniciada diretamente no gesto do usuário.
+        // Isso é importante especialmente para o Safari do iPhone.
+        const retomada = contextoAudio.resume();
+
+        // Pequeno sinal silencioso para inicializar o mecanismo de áudio.
+        // Não produz som audível nem exige botão adicional.
+        if (contextoAudio.state !== 'running') {
+            const osciladorSilencioso = contextoAudio.createOscillator();
+            const volumeSilencioso = contextoAudio.createGain();
+
+            volumeSilencioso.gain.value = 0;
+            osciladorSilencioso.connect(volumeSilencioso);
+            volumeSilencioso.connect(contextoAudio.destination);
+            osciladorSilencioso.start();
+            osciladorSilencioso.stop(contextoAudio.currentTime + 0.02);
         }
 
-        if (contextoAudio.state === 'running') {
+        Promise.resolve(retomada).then(() => {
 
-            audioLiberado = true;
+            if (contextoAudio && contextoAudio.state === 'running') {
+                audioLiberado = true;
 
-            // Remove os eventos somente depois da liberação bem-sucedida.
-            document.removeEventListener(
-                'pointerdown',
-                liberarAudio,
-                true
-            );
+                document.removeEventListener(
+                    'pointerdown',
+                    liberarAudio,
+                    true
+                );
 
-            document.removeEventListener(
-                'keydown',
-                liberarAudio,
-                true
-            );
+                document.removeEventListener(
+                    'touchend',
+                    liberarAudio,
+                    true
+                );
 
-            console.log('Áudio da produção liberado.');
+                document.removeEventListener(
+                    'keydown',
+                    liberarAudio,
+                    true
+                );
 
-            if (alertaAtivo) {
-                iniciarRepeticaoSonora();
+                console.log('Áudio da produção liberado.');
+
+                if (alertaAtivo) {
+                    iniciarRepeticaoSonora();
+                }
             }
-        }
+
+        }).catch(error => {
+            console.warn(
+                'O navegador ainda não liberou o áudio. ' +
+                'Tente tocar novamente na tela.',
+                error
+            );
+        });
 
     } catch (error) {
         console.error('Erro ao liberar áudio:', error);
@@ -959,13 +986,13 @@ function confirmarAlerta() {
         modal.setAttribute('aria-hidden', 'true');
     }
 
-    // Nova contagem de 30 minutos a partir do OK
+    // Nova contagem de 1 minuto a partir do OK (teste)
     proximoAlerta = Date.now() + INTERVALO_ALERTA;
 
     agendarAlerta();
 
     console.log(
-        'Alerta confirmado. Próximo lembrete em 30 minutos.'
+        'Alerta confirmado. Próximo lembrete em 1 minuto.'
     );
 }
 
